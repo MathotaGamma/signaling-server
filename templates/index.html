@@ -77,16 +77,17 @@
 
     <h2>接続先URL</h2>
     <pre id="urls">読み込み中...</pre>
-    <p>ルームIDは自由な文字列です。同じIDで接続した人同士が同じ部屋に入ります。</p>
+    <p>ルームIDは自由な文字列です。同じIDで接続した人同士が同じ部屋に入ります。URLに <code>?cid=自分の固有ID</code> を付けると参加者IDとして使われ、1つの <code>cid</code> は同時に1つのルームにしか入れません。<code>&amp;mode=open</code>（新規作成のみ）/ <code>&amp;mode=join</code>（参加のみ）も指定できます。退室は <code>{"type":"leave"}</code> を送ります。</p>
 
     <h2>サーバーからのメッセージ</h2>
     <table>
       <tr><th>type</th><th>タイミング</th><th>内容</th></tr>
-      <tr><td><code>join</code></td><td>自分が接続したとき</td><td><code>id</code>（自分のID）、<code>list</code>（自分を含む参加者ID一覧）、<code>host</code>（ホストのID）</td></tr>
+      <tr><td><code>join</code></td><td>自分が接続したとき</td><td><code>id</code>（自分のID）、<code>list</code>（自分を含む参加者ID一覧）、<code>host</code>（ホストのID）、<code>room</code>（ルーム名）</td></tr>
       <tr><td><code>new_peer</code></td><td>他の人が入室したとき</td><td><code>id</code>（新しい人のID）</td></tr>
       <tr><td><code>leave</code></td><td>他の人が退室したとき</td><td><code>id</code>（退室した人のID）</td></tr>
       <tr><td><code>host</code></td><td>ホストが退室したとき</td><td><code>id</code>（新ホストのID）、<code>previous</code>（前ホストのID）</td></tr>
-      <tr><td><code>error</code></td><td>満員・管理者による閉鎖</td><td><code>message</code></td></tr>
+      <tr><td><code>left</code></td><td>自分が退室したとき（退室シグナル・別ルームへの移動）</td><td><code>reason</code>（<code>leave</code> / <code>moved</code>）、<code>room</code></td></tr>
+      <tr><td><code>error</code></td><td>満員・作成/参加の失敗・管理者による閉鎖</td><td><code>message</code></td></tr>
     </table>
     <p>上記以外のテキストは、送信者以外の全員へそのまま転送されます。宛先は <code>to</code> フィールドなどをクライアント側で決めて、自分宛て以外は無視してください。</p>
 

@@ -21,25 +21,48 @@ Render の無料プランはしばらく使わないとスリープします。�
 | P2P | `wss://YOUR_HOST/ws/p2p/{room_id}` | 最大2人 |
 | Mesh | `wss://YOUR_HOST/ws/mesh/{room_id}` | 無制限 |
 
-### 重複参加の防止（cid）
+### cid（参加者ID）とルームの管理
 
-接続URLに `?cid=クライアント固有の文字列` を付けると、同じ部屋に同じ `cid` の接続が複数入れなくなります。「参加」を何度押しても、参加者として数えられるのは最新の1接続だけです（古い接続はサーバーが閉じ、他の人には `leave` が届きます）。`cid` はページを開いたときに1回だけ作ってください。
-
-`cid` を付けた接続は、メッセージの `id`（`join` / `new_peer` / `leave` / `host`）がすべてその `cid` になります。クライアントは `cid` で参加者を管理できます。付けなかった場合はサーバーが決めた番号になります。
+接続URLに `?cid=クライアント固有の文字列` を付けます。`cid` はページを開いたときに1回だけ作ってください。
 
 ```javascript
-const cid = Math.random().toString(36).slice(2);
-const ws = new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}`);
+const cid = Math.random().toString(36).slice(2, 10);
+const ws = new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}&mode=open`);
 ```
+
+- `cid` を付けた接続は、メッセージの `id`（`join` / `new_peer` / `leave` / `host`）がすべてその `cid` になります。付けなかった場合はサーバーが決めた番号になります。
+- **1つの `cid` は、P2P・Mesh を通じて同時に1つのルームにしか所属できません。** 別のルームや同じルームに入り直すと、古い接続はサーバーが外して閉じます（本人には `left`、他の人には `leave` が届きます）。
+- 外れたのがホストなら、次に古い参加者がホストになり、`host` が届きます。
+
+`mode` で作成と参加を区別できます。
+
+| mode | 動作 |
+| --- | --- |
+| `open` | 新規作成のみ。同名のルームに他の人がいると `Room already exists` エラー |
+| `join` | 参加のみ。ルームがないと `Room not found` エラー |
+| 省略 | なければ作成、あれば参加 |
+
+エラーになった場合、いま入っているルームからは抜けません。
+
+### 退室
+
+退室したいときは `{"type": "leave"}` を送ります。サーバーは部屋から外して `left` を返し、接続を閉じます。
+
+```javascript
+ws.send(JSON.stringify({ type: "leave" }));
+```
+
+接続を閉じるだけでも退室になります。
 
 ### サーバーから届くメッセージ
 
 ```json
-{"type": "join", "id": "自分のID", "list": ["参加者ID", "..."], "host": "ホストのID"}
+{"type": "join", "id": "自分のID", "list": ["参加者ID", "..."], "host": "ホストのID", "room": "ルーム名"}
 {"type": "new_peer", "id": "新しく入った人のID"}
 {"type": "leave", "id": "抜けた人のID"}
 {"type": "host", "id": "新しいホストのID", "previous": "抜けた前ホストのID"}
-{"type": "error", "message": "Room is full"}
+{"type": "left", "reason": "leave または moved", "room": "ルーム名"}
+{"type": "error", "message": "Room is full / Room already exists / Room not found"}
 ```
 
 - `join` は自分が接続した直後に1回届きます。`list` は自分を含みます。
