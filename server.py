@@ -13,6 +13,7 @@ Signaling Server (Render)
 - /home でルーム一覧（種別・人数・ID）の自動更新、検索、ルームの強制クローズを追加
 - / を使い方説明ページに変更（旧ヘルスチェックは /health へ移動）
 - p2p と mesh の重複コードを1つの処理にまとめ、切断時の後始末を try/finally に変更
+- ?cid= で同一クライアントの重複参加を防止（何度参加を押しても最新の1接続だけが参加者になる）
 - ホストの概念を追加（最初に入った人）。ホストが退室すると次の人に交代し、全員へ type=host を通知
 """
 import asyncio
@@ -54,6 +55,9 @@ p2pRooms: dict[str, list[WebSocket]] = {}
 ROOM_TABLES = {"mesh": meshRooms, "p2p": p2pRooms}
 MAX_PEERS = {"mesh": None, "p2p": 2}  # None は無制限
 
+# 接続 -> クライアント識別子（?cid=...）。重複参加の防止に使う
+client_ids: dict[WebSocket, str] = {}
+
 # 認証状態（メモリ上。サーバー再起動でログアウトされる）
 sessions: dict[str, float] = {}
 fails: dict[str, tuple[int, float]] = {}  # ip -> (失敗回数, 最終失敗時刻)
@@ -62,10 +66,48 @@ fails: dict[str, tuple[int, float]] = {}  # ip -> (失敗回数, 最終失敗時
 # ---------------------------------------------------------------------------
 # シグナリング
 # ---------------------------------------------------------------------------
+async def remove_member(rooms: dict, room_id: str, ws: WebSocket) -> bool:
+    """部屋から ws を外し、残りの人へ leave（ホストなら host も）を通知する。
+    すでに外れていれば何もせず False を返す（二重通知の防止）。"""
+    members = rooms.get(room_id)
+    if members is None or ws not in members:
+        return False
+    was_host = members[0] is ws
+    members.remove(ws)
+    if not members:
+        rooms.pop(room_id, None)
+        return True
+
+    messages = [{"type": "leave", "id": str(id(ws))}]
+    if was_host:
+        # ホストが抜けたら、次に古い参加者へ交代してイベントを通知
+        messages.append({"type": "host", "id": str(id(members[0])), "previous": str(id(ws))})
+    for peer in list(members):
+        for message in messages:
+            try:
+                await peer.send_text(json.dumps(message))
+            except Exception:
+                pass  # 既に切断されているpeerは無視
+    return True
+
+
 async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
     rooms = ROOM_TABLES[kind]
     limit = MAX_PEERS[kind]
     await ws.accept()
+
+    # 同じクライアント（cid が同じ）が同じ部屋に重複して入らないようにする。
+    # 「参加」を何度も押しても参加者として数えられるのは最新の1接続だけ。
+    cid = (ws.query_params.get("cid") or "")[:64]
+    if cid:
+        for old in list(rooms.get(room_id, [])):
+            if client_ids.get(old) == cid:
+                await remove_member(rooms, room_id, old)
+                client_ids.pop(old, None)
+                try:
+                    await old.close()
+                except Exception:
+                    pass
 
     # 満員チェック
     if limit is not None and len(rooms.get(room_id, [])) >= limit:
@@ -75,8 +117,10 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
 
     my_id = str(id(ws))
     rooms.setdefault(room_id, []).append(ws)
+    if cid:
+        client_ids[ws] = cid
 
-    # 自分宛: 現在の参加者一覧（自分を含む）と自分のID
+    # 自分宛: 現在の参加者一覧（自分を含む）、自分のID、ホストのID
     ids = [str(id(client)) for client in rooms[room_id]]
     host_id = str(id(rooms[room_id][0]))  # 最初に入った人がホスト
     await ws.send_text(json.dumps({"type": "join", "list": ids, "id": my_id, "host": host_id}))
@@ -101,24 +145,8 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
     except WebSocketDisconnect:
         pass
     finally:
-        members = rooms.get(room_id)
-        if members is not None:
-            was_host = bool(members) and members[0] is ws
-            if ws in members:
-                members.remove(ws)
-            if members:
-                messages = [{"type": "leave", "id": my_id}]
-                if was_host:
-                    # ホストが抜けたら、次に古い参加者へ交代してイベントを通知
-                    messages.append({"type": "host", "id": str(id(members[0])), "previous": my_id})
-                for peer in list(members):
-                    for message in messages:
-                        try:
-                            await peer.send_text(json.dumps(message))
-                        except Exception:
-                            pass  # 既に切断されているpeerは無視
-            else:
-                rooms.pop(room_id, None)
+        client_ids.pop(ws, None)
+        await remove_member(rooms, room_id, ws)
 
 
 @app.websocket("/ws/p2p/{room_id}")

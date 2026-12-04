@@ -21,6 +21,15 @@ Render の無料プランはしばらく使わないとスリープします。�
 | P2P | `wss://YOUR_HOST/ws/p2p/{room_id}` | 最大2人 |
 | Mesh | `wss://YOUR_HOST/ws/mesh/{room_id}` | 無制限 |
 
+### 重複参加の防止（cid）
+
+接続URLに `?cid=クライアント固有の文字列` を付けると、同じ部屋に同じ `cid` の接続が複数入れなくなります。「参加」を何度押しても、参加者として数えられるのは最新の1接続だけです（古い接続はサーバーが閉じ、他の人には `leave` が届きます）。`cid` はページを開いたときに1回だけ作ってください。
+
+```javascript
+const cid = Math.random().toString(36).slice(2);
+const ws = new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}`);
+```
+
 ### サーバーから届くメッセージ
 
 ```json
