@@ -82,9 +82,10 @@
     <h2>サーバーからのメッセージ</h2>
     <table>
       <tr><th>type</th><th>タイミング</th><th>内容</th></tr>
-      <tr><td><code>join</code></td><td>自分が接続したとき</td><td><code>id</code>（自分のID）と <code>list</code>（自分を含む参加者ID一覧）</td></tr>
+      <tr><td><code>join</code></td><td>自分が接続したとき</td><td><code>id</code>（自分のID）、<code>list</code>（自分を含む参加者ID一覧）、<code>host</code>（ホストのID）</td></tr>
       <tr><td><code>new_peer</code></td><td>他の人が入室したとき</td><td><code>id</code>（新しい人のID）</td></tr>
       <tr><td><code>leave</code></td><td>他の人が退室したとき</td><td><code>id</code>（退室した人のID）</td></tr>
+      <tr><td><code>host</code></td><td>ホストが退室したとき</td><td><code>id</code>（新ホストのID）、<code>previous</code>（前ホストのID）</td></tr>
       <tr><td><code>error</code></td><td>満員・管理者による閉鎖</td><td><code>message</code></td></tr>
     </table>
     <p>上記以外のテキストは、送信者以外の全員へそのまま転送されます。宛先は <code>to</code> フィールドなどをクライアント側で決めて、自分宛て以外は無視してください。</p>

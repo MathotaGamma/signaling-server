@@ -13,6 +13,7 @@ Signaling Server (Render)
 - /home でルーム一覧（種別・人数・ID）の自動更新、検索、ルームの強制クローズを追加
 - / を使い方説明ページに変更（旧ヘルスチェックは /health へ移動）
 - p2p と mesh の重複コードを1つの処理にまとめ、切断時の後始末を try/finally に変更
+- ホストの概念を追加（最初に入った人）。ホストが退室すると次の人に交代し、全員へ type=host を通知
 """
 import asyncio
 import json
@@ -77,7 +78,8 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
 
     # 自分宛: 現在の参加者一覧（自分を含む）と自分のID
     ids = [str(id(client)) for client in rooms[room_id]]
-    await ws.send_text(json.dumps({"type": "join", "list": ids, "id": my_id}))
+    host_id = str(id(rooms[room_id][0]))  # 最初に入った人がホスト
+    await ws.send_text(json.dumps({"type": "join", "list": ids, "id": my_id, "host": host_id}))
 
     # 既存の参加者宛: 新規参加の通知
     for peer in list(rooms[room_id]):
@@ -101,14 +103,20 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
     finally:
         members = rooms.get(room_id)
         if members is not None:
+            was_host = bool(members) and members[0] is ws
             if ws in members:
                 members.remove(ws)
             if members:
+                messages = [{"type": "leave", "id": my_id}]
+                if was_host:
+                    # ホストが抜けたら、次に古い参加者へ交代してイベントを通知
+                    messages.append({"type": "host", "id": str(id(members[0])), "previous": my_id})
                 for peer in list(members):
-                    try:
-                        await peer.send_text(json.dumps({"type": "leave", "id": my_id}))
-                    except Exception:
-                        pass  # 既に切断されているpeerは無視
+                    for message in messages:
+                        try:
+                            await peer.send_text(json.dumps(message))
+                        except Exception:
+                            pass  # 既に切断されているpeerは無視
             else:
                 rooms.pop(room_id, None)
 
