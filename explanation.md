@@ -5,7 +5,7 @@
 ```bash
 pip install -r requirements.txt
 export HOME_PASSWORD="好きなパスワード"
-uvicorn server_v1:app --host 0.0.0.0 --port 8000
+uvicorn server:app --host 0.0.0.0 --port 8000
 ```
 
 デプロイ後のURLを `YOUR_HOST` とします（Render なら `xxxx.onrender.com`）。HTTPS 環境では `wss://`、ローカルでは `ws://` を使います。

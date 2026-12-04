@@ -9,54 +9,280 @@
         font-family: monospace;
         background: #0c0c0c;
         color: #ddd;
-        padding: 2rem;
+        padding: 1.5rem;
+        max-width: 56rem;
+        margin: 0 auto;
       }
 
       h1 {
         color: #4af0c8;
+        margin: 0;
+      }
+
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
         margin-bottom: 1.5rem;
       }
 
       .label {
-        color: #555;
+        color: #777;
         font-size: 0.75rem;
         text-transform: uppercase;
         letter-spacing: 0.1em;
         margin-bottom: 0.4rem;
       }
 
-      .room-list {
-        list-style: none;
-        margin-bottom: 2rem;
+      .stats {
+        display: flex;
+        gap: 1.5rem;
+        margin-bottom: 1.5rem;
       }
 
-      .room-list li {
-        padding: 0.4rem 0;
-        border-bottom: 1px solid #1e1e1e;
+      .stat {
+        background: #151515;
+        padding: 0.8rem 1.2rem;
+        border-radius: 6px;
+      }
+
+      .stat b {
+        display: block;
+        font-size: 1.6rem;
+        color: #4af0c8;
+      }
+
+      .toolbar {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        margin-bottom: 1rem;
+      }
+
+      input,
+      select,
+      button {
+        font-family: inherit;
         font-size: 0.9rem;
+        padding: 0.5rem 0.7rem;
+        border-radius: 4px;
+        border: 1px solid #333;
+        background: #151515;
+        color: #ddd;
+      }
+
+      input {
+        flex: 1;
+        min-width: 10rem;
+      }
+
+      button {
+        cursor: pointer;
+      }
+
+      button.danger {
+        border-color: #7a2b2b;
+        color: #ff8a8a;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 0.5rem;
+        border-bottom: 1px solid #1e1e1e;
+        font-size: 0.85rem;
+        vertical-align: top;
+      }
+
+      th {
+        color: #777;
+        font-weight: normal;
+      }
+
+      .tag {
+        padding: 0.1rem 0.5rem;
+        border-radius: 3px;
+        background: #1c2b28;
+        color: #4af0c8;
+      }
+
+      .tag.p2p {
+        background: #2b2540;
+        color: #b9a5ff;
+      }
+
+      .peers {
+        color: #666;
+        word-break: break-all;
       }
 
       .empty {
-        color: #444;
+        color: #555;
         font-style: italic;
+        padding: 1rem 0;
+      }
+
+      #status {
+        color: #666;
+        font-size: 0.75rem;
+        margin-top: 1rem;
       }
     </style>
   </head>
   <body>
-    <h1>Signaling Server</h1>
+    <header>
+      <h1>Signaling Server</h1>
+      <form method="post" action="/home/logout">
+        <button type="submit">ログアウト</button>
+      </form>
+    </header>
+
+    <div class="stats">
+      <div class="stat">ルーム数<b id="stat-rooms">-</b></div>
+      <div class="stat">接続数<b id="stat-peers">-</b></div>
+      <div class="stat">Mesh<b id="stat-mesh">-</b></div>
+      <div class="stat">P2P<b id="stat-p2p">-</b></div>
+    </div>
 
     <div class="label">アクティブルーム</div>
-    <ul class="room-list">
-      {% if rooms %}
-        {% for room in rooms %}
-          <li>{{ room }}</li>
-        {% endfor %}
-      {% else %}
-        <li class="empty">現在アクティブなルームはありません</li>
-      {% endif %}
-    </ul>
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="ルームIDで検索" />
+      <select id="filter">
+        <option value="all">すべて</option>
+        <option value="mesh">Meshのみ</option>
+        <option value="p2p">P2Pのみ</option>
+      </select>
+      <button id="refresh" type="button">更新</button>
+      <button id="close-all" type="button" class="danger">全ルームを閉じる</button>
+    </div>
 
-    <div class="label">ステータス</div>
-    <p>ルーム数: {{ rooms | length }}</p>
+    <table>
+      <thead>
+        <tr>
+          <th>種別</th>
+          <th>ルームID</th>
+          <th>人数</th>
+          <th>接続ID</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" hidden>現在アクティブなルームはありません</div>
+    <div id="status"></div>
+
+    <script>
+      let rooms = [];
+
+      const rowsEl = document.getElementById("rows");
+      const emptyEl = document.getElementById("empty");
+      const statusEl = document.getElementById("status");
+      const searchEl = document.getElementById("search");
+      const filterEl = document.getElementById("filter");
+
+      async function api(path, method = "GET") {
+        const res = await fetch(path, { method, credentials: "same-origin" });
+        if (res.status === 401) {
+          location.reload();
+          throw new Error("unauthorized");
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }
+
+      function cell(text, className) {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (className) td.className = className;
+        return td;
+      }
+
+      function render() {
+        const keyword = searchEl.value.trim().toLowerCase();
+        const kind = filterEl.value;
+        const visible = rooms.filter(
+          (r) =>
+            (kind === "all" || r.type === kind) &&
+            r.room_id.toLowerCase().includes(keyword)
+        );
+
+        rowsEl.replaceChildren();
+        for (const room of visible) {
+          const tr = document.createElement("tr");
+
+          const typeTd = document.createElement("td");
+          const tag = document.createElement("span");
+          tag.className = `tag ${room.type}`;
+          tag.textContent = room.type;
+          typeTd.appendChild(tag);
+          tr.appendChild(typeTd);
+
+          tr.appendChild(cell(room.room_id));
+          tr.appendChild(cell(room.max ? `${room.count} / ${room.max}` : String(room.count)));
+          tr.appendChild(cell(room.peers.join(", "), "peers"));
+
+          const actionTd = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "danger";
+          btn.textContent = "閉じる";
+          btn.addEventListener("click", () => closeRoom(room));
+          actionTd.appendChild(btn);
+          tr.appendChild(actionTd);
+
+          rowsEl.appendChild(tr);
+        }
+        emptyEl.hidden = visible.length > 0;
+
+        const count = (t) => rooms.filter((r) => r.type === t).length;
+        document.getElementById("stat-rooms").textContent = rooms.length;
+        document.getElementById("stat-peers").textContent = rooms.reduce((s, r) => s + r.count, 0);
+        document.getElementById("stat-mesh").textContent = count("mesh");
+        document.getElementById("stat-p2p").textContent = count("p2p");
+      }
+
+      async function load() {
+        try {
+          const data = await api("/home/api/rooms");
+          rooms = data.rooms;
+          render();
+          statusEl.textContent = `最終更新: ${new Date().toLocaleTimeString()}（3秒ごとに自動更新）`;
+        } catch (e) {
+          statusEl.textContent = `取得に失敗しました: ${e.message}`;
+        }
+      }
+
+      async function closeRoom(room) {
+        if (!confirm(`${room.type} / ${room.room_id} を閉じます。接続中の ${room.count} 人が切断されます。`)) return;
+        try {
+          await api(`/home/api/rooms/${room.type}/${encodeURIComponent(room.room_id)}/close`, "POST");
+        } catch (e) {
+          statusEl.textContent = `閉じるのに失敗しました: ${e.message}`;
+        }
+        load();
+      }
+
+      document.getElementById("close-all").addEventListener("click", async () => {
+        if (!rooms.length || !confirm("すべてのルームを閉じます。よろしいですか？")) return;
+        try {
+          await api("/home/api/rooms/close_all", "POST");
+        } catch (e) {
+          statusEl.textContent = `失敗しました: ${e.message}`;
+        }
+        load();
+      });
+
+      document.getElementById("refresh").addEventListener("click", load);
+      searchEl.addEventListener("input", render);
+      filterEl.addEventListener("change", render);
+
+      load();
+      setInterval(load, 3000);
+    </script>
   </body>
 </html>

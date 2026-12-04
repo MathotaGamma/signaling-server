@@ -2,8 +2,6 @@
 
 WebRTC のシグナリングを中継する FastAPI 製 WebSocket サーバーです。Render などへのデプロイを想定しています。
 
-> 現在の最新版は `server_v1.py` です。`server.py` は旧版として残しています。
-
 ## 機能
 
 - `/ws/p2p/{room_id}` : 1対1用ルーム（最大2人）
@@ -16,12 +14,10 @@ WebRTC のシグナリングを中継する FastAPI 製 WebSocket サーバー�
 
 | ファイル | 内容 |
 | --- | --- |
-| `server_v1.py` | 最新版サーバー |
-| `server.py` | 旧版（変更なし） |
-| `templates/index_v1.html` | `/` の使い方ページ |
-| `templates/login_v1.html` | `/home` のログイン画面 |
-| `templates/home_v1.html` | `/home` の管理画面 |
-| `templates/home.html` | 旧版の管理画面（変更なし） |
+| `server.py` | サーバー本体 |
+| `templates/index.html` | `/` の使い方ページ |
+| `templates/login.html` | `/home` のログイン画面 |
+| `templates/home.html` | `/home` の管理画面 |
 | `explanation.md` | 使い方とクライアントのコード例 |
 
 ## セットアップ
@@ -29,7 +25,7 @@ WebRTC のシグナリングを中継する FastAPI 製 WebSocket サーバー�
 ```bash
 pip install -r requirements.txt
 export HOME_PASSWORD="好きなパスワード"
-uvicorn server_v1:app --host 0.0.0.0 --port 8000
+uvicorn server:app --host 0.0.0.0 --port 8000
 ```
 
 起動後、`http://localhost:8000/` に使い方が表示されます。
@@ -43,7 +39,7 @@ uvicorn server_v1:app --host 0.0.0.0 --port 8000
 ## Render へのデプロイ
 
 - Build Command: `pip install -r requirements.txt`
-- Start Command: `uvicorn server_v1:app --host 0.0.0.0 --port $PORT`
+- Start Command: `uvicorn server:app --host 0.0.0.0 --port $PORT`
 - Environment に `HOME_PASSWORD` を追加
 - Health Check Path: `/health`（`/` でも 200 を返します）
 
