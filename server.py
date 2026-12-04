@@ -14,6 +14,7 @@ Signaling Server (Render)
 - / を使い方説明ページに変更（旧ヘルスチェックは /health へ移動）
 - p2p と mesh の重複コードを1つの処理にまとめ、切断時の後始末を try/finally に変更
 - ?cid= で同一クライアントの重複参加を防止（何度参加を押しても最新の1接続だけが参加者になる）
+- 参加者IDは cid を使う（cid を付けた接続は、join / new_peer / leave / host の id がすべて cid になる）
 - ホストの概念を追加（最初に入った人）。ホストが退室すると次の人に交代し、全員へ type=host を通知
 """
 import asyncio
@@ -66,6 +67,11 @@ fails: dict[str, tuple[int, float]] = {}  # ip -> (失敗回数, 最終失敗時
 # ---------------------------------------------------------------------------
 # シグナリング
 # ---------------------------------------------------------------------------
+def peer_id(ws: WebSocket) -> str:
+    """参加者ID。cid があれば cid、なければ接続オブジェクト由来の番号。"""
+    return client_ids.get(ws) or str(id(ws))
+
+
 async def remove_member(rooms: dict, room_id: str, ws: WebSocket) -> bool:
     """部屋から ws を外し、残りの人へ leave（ホストなら host も）を通知する。
     すでに外れていれば何もせず False を返す（二重通知の防止）。"""
@@ -78,10 +84,11 @@ async def remove_member(rooms: dict, room_id: str, ws: WebSocket) -> bool:
         rooms.pop(room_id, None)
         return True
 
-    messages = [{"type": "leave", "id": str(id(ws))}]
+    pid = peer_id(ws)
+    messages = [{"type": "leave", "id": pid}]
     if was_host:
         # ホストが抜けたら、次に古い参加者へ交代してイベントを通知
-        messages.append({"type": "host", "id": str(id(members[0])), "previous": str(id(ws))})
+        messages.append({"type": "host", "id": peer_id(members[0]), "previous": pid})
     for peer in list(members):
         for message in messages:
             try:
@@ -115,14 +122,14 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
         await ws.close()
         return
 
-    my_id = str(id(ws))
     rooms.setdefault(room_id, []).append(ws)
     if cid:
         client_ids[ws] = cid
+    my_id = peer_id(ws)
 
     # 自分宛: 現在の参加者一覧（自分を含む）、自分のID、ホストのID
-    ids = [str(id(client)) for client in rooms[room_id]]
-    host_id = str(id(rooms[room_id][0]))  # 最初に入った人がホスト
+    ids = [peer_id(client) for client in rooms[room_id]]
+    host_id = peer_id(rooms[room_id][0])  # 最初に入った人がホスト
     await ws.send_text(json.dumps({"type": "join", "list": ids, "id": my_id, "host": host_id}))
 
     # 既存の参加者宛: 新規参加の通知
@@ -145,8 +152,8 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
     except WebSocketDisconnect:
         pass
     finally:
-        client_ids.pop(ws, None)
         await remove_member(rooms, room_id, ws)
+        client_ids.pop(ws, None)
 
 
 @app.websocket("/ws/p2p/{room_id}")
@@ -279,7 +286,7 @@ def api_rooms(request: Request):
                     "room_id": room_id,
                     "count": len(members),
                     "max": MAX_PEERS[kind],
-                    "peers": [str(id(m)) for m in members],
+                    "peers": [peer_id(m) for m in members],
                 }
             )
     rooms.sort(key=lambda r: (r["type"], r["room_id"]))

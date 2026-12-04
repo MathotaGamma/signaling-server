@@ -25,6 +25,8 @@ Render の無料プランはしばらく使わないとスリープします。�
 
 接続URLに `?cid=クライアント固有の文字列` を付けると、同じ部屋に同じ `cid` の接続が複数入れなくなります。「参加」を何度押しても、参加者として数えられるのは最新の1接続だけです（古い接続はサーバーが閉じ、他の人には `leave` が届きます）。`cid` はページを開いたときに1回だけ作ってください。
 
+`cid` を付けた接続は、メッセージの `id`（`join` / `new_peer` / `leave` / `host`）がすべてその `cid` になります。クライアントは `cid` で参加者を管理できます。付けなかった場合はサーバーが決めた番号になります。
+
 ```javascript
 const cid = Math.random().toString(36).slice(2);
 const ws = new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}`);
