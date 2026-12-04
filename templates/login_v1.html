@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>管理ページ ログイン</title>
+    <style>
+      body {
+        font-family: monospace;
+        background: #0c0c0c;
+        color: #ddd;
+        padding: 2rem;
+        max-width: 24rem;
+        margin: 0 auto;
+      }
+
+      h1 {
+        color: #4af0c8;
+        margin-bottom: 1.5rem;
+      }
+
+      input,
+      button {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0.7rem;
+        font-family: inherit;
+        font-size: 1rem;
+        margin-bottom: 0.8rem;
+        border-radius: 4px;
+        border: 1px solid #333;
+      }
+
+      input {
+        background: #151515;
+        color: #ddd;
+      }
+
+      button {
+        background: #4af0c8;
+        color: #0c0c0c;
+        font-weight: bold;
+        cursor: pointer;
+      }
+
+      .error {
+        color: #ff6b6b;
+        margin-bottom: 1rem;
+      }
+
+      a {
+        color: #888;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>管理ページ</h1>
+
+    {% if error %}
+      <div class="error">{{ error }}</div>
+    {% endif %}
+
+    {% if configured %}
+      <form method="post" action="/home/login">
+        <input type="password" name="password" placeholder="パスワード" autocomplete="current-password" autofocus required />
+        <button type="submit">ログイン</button>
+      </form>
+    {% else %}
+      <div class="error">環境変数 HOME_PASSWORD が未設定のため、ログインできません。</div>
+    {% endif %}
+
+    <a href="/">使い方へ戻る</a>
+  </body>
+</html>

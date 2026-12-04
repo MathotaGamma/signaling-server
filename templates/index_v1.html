@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Signaling Server 使い方</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        background: #0c0c0c;
+        color: #ddd;
+        padding: 1.5rem;
+        max-width: 48rem;
+        margin: 0 auto;
+        line-height: 1.7;
+      }
+
+      h1 {
+        color: #4af0c8;
+      }
+
+      h2 {
+        color: #4af0c8;
+        margin-top: 2rem;
+        font-size: 1.1rem;
+        border-bottom: 1px solid #222;
+        padding-bottom: 0.3rem;
+      }
+
+      code,
+      pre {
+        font-family: ui-monospace, monospace;
+        background: #151515;
+        border-radius: 4px;
+      }
+
+      code {
+        padding: 0.1rem 0.4rem;
+      }
+
+      pre {
+        padding: 0.8rem;
+        overflow-x: auto;
+        font-size: 0.85rem;
+      }
+
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 0.4rem;
+        border-bottom: 1px solid #1e1e1e;
+        font-size: 0.9rem;
+      }
+
+      a {
+        color: #4af0c8;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Signaling Server</h1>
+    <p>WebRTC の接続確立（シグナリング）を中継する WebSocket サーバーです。映像・音声・データ自体は中継せず、offer / answer / ICE candidate だけを受け渡します。</p>
+
+    <h2>エンドポイント</h2>
+    <table>
+      <tr><th>パス</th><th>内容</th></tr>
+      <tr><td><code>/ws/p2p/{room_id}</code></td><td>1対1用。1部屋2人まで。3人目は <code>Room is full</code> で切断</td></tr>
+      <tr><td><code>/ws/mesh/{room_id}</code></td><td>複数人用。人数制限なし。送信者以外の全員に転送</td></tr>
+      <tr><td><code>/home</code></td><td>管理ページ（パスワード必須）</td></tr>
+      <tr><td><code>/health</code></td><td>死活監視用 JSON</td></tr>
+    </table>
+
+    <h2>接続先URL</h2>
+    <pre id="urls">読み込み中...</pre>
+    <p>ルームIDは自由な文字列です。同じIDで接続した人同士が同じ部屋に入ります。</p>
+
+    <h2>サーバーからのメッセージ</h2>
+    <table>
+      <tr><th>type</th><th>タイミング</th><th>内容</th></tr>
+      <tr><td><code>join</code></td><td>自分が接続したとき</td><td><code>id</code>（自分のID）と <code>list</code>（自分を含む参加者ID一覧）</td></tr>
+      <tr><td><code>new_peer</code></td><td>他の人が入室したとき</td><td><code>id</code>（新しい人のID）</td></tr>
+      <tr><td><code>leave</code></td><td>他の人が退室したとき</td><td><code>id</code>（退室した人のID）</td></tr>
+      <tr><td><code>error</code></td><td>満員・管理者による閉鎖</td><td><code>message</code></td></tr>
+    </table>
+    <p>上記以外のテキストは、送信者以外の全員へそのまま転送されます。宛先は <code>to</code> フィールドなどをクライアント側で決めて、自分宛て以外は無視してください。</p>
+
+    <h2>最小の使用例</h2>
+    <pre>const ws = new WebSocket("wss://YOUR_HOST/ws/mesh/my-room");
+let myId = null;
+
+ws.onmessage = (event) =&gt; {
+  const msg = JSON.parse(event.data);
+  if (msg.type === "join") myId = msg.id;
+  if (msg.type === "new_peer") { /* msg.id へ offer を送る */ }
+  if (msg.type === "leave") { /* msg.id の接続を片付ける */ }
+};
+
+// 自分宛てと分かる形で送る
+ws.send(JSON.stringify({ from: myId, to: "相手のID", kind: "offer", sdp: "..." }));</pre>
+
+    <p>完全なコード（RTCPeerConnection を使った P2P / Mesh の実装）は、リポジトリの <code>explanation.md</code> を参照してください。</p>
+
+    <h2>管理ページ</h2>
+    <p><a href="/home">/home</a> からアクティブなルームの確認と強制クローズができます。ログインには環境変数 <code>HOME_PASSWORD</code> のパスワードが必要です。</p>
+
+    <script>
+      const scheme = location.protocol === "https:" ? "wss" : "ws";
+      const base = `${scheme}://${location.host}`;
+      document.getElementById("urls").textContent =
+        `${base}/ws/p2p/{room_id}\n${base}/ws/mesh/{room_id}`;
+    </script>
+  </body>
+</html>
