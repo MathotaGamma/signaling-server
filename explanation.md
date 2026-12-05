@@ -54,22 +54,48 @@ ws.send(JSON.stringify({ type: "leave" }));
 
 接続を閉じるだけでも退室になります。
 
-### サーバーから届くメッセージ
+### パスワード
 
-```json
-{"type": "join", "id": "自分のID", "list": ["参加者ID", "..."], "host": "ホストのID", "room": "ルーム名"}
-{"type": "new_peer", "id": "新しく入った人のID"}
-{"type": "leave", "id": "抜けた人のID"}
-{"type": "host", "id": "新しいホストのID", "previous": "抜けた前ホストのID"}
-{"type": "left", "reason": "leave または moved", "room": "ルーム名"}
-{"type": "error", "message": "Room is full / Room already exists / Room not found"}
+最初に入った人（ルームを作った人）が `?pw=` でルームのパスワードを決めます。後から入る人は同じ `pw` を付けないと `Wrong password`（`code: "bad_password"`）で拒否されます。ルームが空になるとパスワードも消えます。
+
+```javascript
+// 作成（パスワード付き）
+new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}&mode=open&pw=himitsu`);
+// 参加
+new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}&mode=join&pw=himitsu`);
 ```
 
-- `join` は自分が接続した直後に1回届きます。`list` は自分を含みます。
-- `join` の `host` は現在のホストのIDです。ホストは各ルームで最初に入った人です。
-- `host` は、ホストが退室したときに残りの全員へ届きます（次に古い参加者が新ホスト。自分が新ホストなら `id` が自分のIDになります）。
-- `new_peer` と `leave` は、すでに部屋にいる人に届きます。
-- 上記以外のテキストは、送信者以外の全員へそのまま転送されます。
+パスワードはサーバー側ではハッシュで保持しますが、URL に付くため、サーバーのアクセスログに残る可能性があります。重要な用途には使わないでください。
+
+### 参加せずにルームの状況を確認する
+
+ログイン不要の HTTP API です。
+
+```javascript
+const info = await (await fetch("https://YOUR_HOST/api/room/mesh/my-room")).json();
+// { kind: "mesh", room_id: "my-room", exists: true, count: 3, max: null, full: false, password: true }
+```
+
+| 項目 | 内容 |
+| --- | --- |
+| `exists` | ルームがあるか |
+| `count` | 参加人数 |
+| `max` | 最大人数（Mesh は `null`、P2P は 2） |
+| `full` | 満員か |
+| `password` | パスワードが設定されているか |
+
+### 生存確認（ping / pong）
+
+`{"type": "ping", "t": 送信時刻}` を送ると、サーバーが `{"type": "pong", "t": 同じ値, "count": 現在の人数}` を返します。`t` から往復時間を計れます。
+
+- `ping` を送るクライアントが **45秒** 無通信になると、サーバーが切断扱いにして退室させます。他の人には `leave`（`reason: "timeout"`）と、必要なら `host` が届きます。
+- 10〜15秒おきに `ping` を送ってください。
+- `pong` が30秒返ってこなければ、接続が死んでいるので再接続します。同じ `cid` で入り直すと、古い接続はサーバーが片付けます（他の人には `leave`（`reason: "replaced"`）と `new_peer` が届きます）。
+- `pong` の `count` が手元の参加者数と違うときは、`members` で一覧を取り直してください。
+
+### 参加者一覧
+
+`{"type": "members"}` を送ると、`{"type": "members", "room": "...", "list": [...], "host": "...", "count": 3}` が返ります。
 
 ### 役割の決め方
 
@@ -282,5 +308,6 @@ const broadcast = (text) => {
 | --- | --- |
 | 接続できない | Render のスリープ。`/health` を先に開く。HTTPS 環境では `wss://` を使う |
 | `Room is full` | P2P は2人まで。3人以上なら Mesh を使う |
+| 切断されたのに他の人へ通知されない | `ping` を送っていないと、サーバーは切断に気づくまで時間がかかります。10〜15秒おきの `ping` を入れてください |
 | `/home` にログインできない | `HOME_PASSWORD` が未設定。環境変数を設定して再デプロイ |
 | 接続しても映像・データが通らない | NAT 越えに失敗。TURN サーバーを `iceServers` に追加する |

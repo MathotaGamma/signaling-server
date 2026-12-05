@@ -222,7 +222,7 @@
           typeTd.appendChild(tag);
           tr.appendChild(typeTd);
 
-          tr.appendChild(cell(room.room_id));
+          tr.appendChild(cell(room.room_id + (room.password ? " 🔒" : "")));
           tr.appendChild(cell(room.max ? `${room.count} / ${room.max}` : String(room.count)));
           tr.appendChild(cell(room.peers.join(", "), "peers"));
 

@@ -17,9 +17,15 @@ Signaling Server (Render)
 - ?mode=open（新規作成のみ。既存ならエラー）/ ?mode=join（既存ルームへの参加のみ。なければエラー）を追加
 - クライアントから {"type":"leave"} を送ると退室できる（サーバーは type=left を返して切断）
 - 参加者IDは cid を使う（cid を付けた接続は、join / new_peer / leave / host の id がすべて cid になる）
+- 参加者の状況をイベントで通知: leave に reason（leave/disconnect/timeout/moved/replaced）と count、new_peer に count、エラーに code を追加
+- 生存確認: クライアントの {"type":"ping"} に pong を返す。ping を送るクライアントが45秒無通信なら切断扱いで退室させ、他の人へ leave / host を通知
+- {"type":"members"} で参加者一覧を取得
+- ルームのパスワード: 作成時の ?pw= で設定、参加時の ?pw= で照合（エラー code=bad_password）
+- GET /api/room/{kind}/{room_id} で、参加せずに存在・人数・満員・パスワードの有無を確認
 - ホストの概念を追加（最初に入った人）。ホストが退室すると次の人に交代し、全員へ type=host を通知
 """
 import asyncio
+import hashlib
 import json
 import os
 import secrets
@@ -58,8 +64,17 @@ p2pRooms: dict[str, list[WebSocket]] = {}
 ROOM_TABLES = {"mesh": meshRooms, "p2p": p2pRooms}
 MAX_PEERS = {"mesh": None, "p2p": 2}  # None は無制限
 
-# 接続 -> クライアント識別子（?cid=...）。重複参加の防止に使う
+# 接続 -> クライアント識別子（?cid=...）。参加者IDとして使い、1cid=1ルームを保証する
 client_ids: dict[WebSocket, str] = {}
+
+# 生存確認（クライアントが {"type":"ping"} を送ってくる場合のみ対象）
+HEARTBEAT_TIMEOUT = 45  # 秒。pingを送るクライアントがこの時間 無通信なら切断扱いにして退室させる
+SWEEP_INTERVAL = 10     # 秒。無通信の接続を確認する間隔
+last_seen: dict[WebSocket, float] = {}
+heartbeat_clients: set[WebSocket] = set()
+
+# ルームのメタ情報: kind -> room_id -> {"pw": パスワードのハッシュ or None}
+roomMeta: dict[str, dict[str, dict]] = {"mesh": {}, "p2p": {}}
 
 # 認証状態（メモリ上。サーバー再起動でログアウトされる）
 sessions: dict[str, float] = {}
@@ -74,52 +89,73 @@ def peer_id(ws: WebSocket) -> str:
     return client_ids.get(ws) or str(id(ws))
 
 
-async def remove_member(rooms: dict, room_id: str, ws: WebSocket) -> bool:
+def kind_of(rooms: dict) -> str:
+    return "mesh" if rooms is meshRooms else "p2p"
+
+
+def hash_pw(password: str):
+    return hashlib.sha256(password.encode()).hexdigest() if password else None
+
+
+def forget(ws: WebSocket):
+    client_ids.pop(ws, None)
+    last_seen.pop(ws, None)
+    heartbeat_clients.discard(ws)
+
+
+async def send_json(ws: WebSocket, message: dict):
+    try:
+        await ws.send_text(json.dumps(message))
+    except Exception:
+        pass  # 既に切断されている接続は無視
+
+
+async def remove_member(rooms: dict, room_id: str, ws: WebSocket, reason: str = "leave") -> bool:
     """部屋から ws を外し、残りの人へ leave（ホストなら host も）を通知する。
-    すでに外れていれば何もせず False を返す（二重通知の防止）。"""
+    すでに外れていれば何もせず False を返す（二重通知の防止）。
+    reason: leave（退室シグナル）/ disconnect（切断）/ timeout（応答なし）/ moved（別ルームへ移動）/ replaced（同じcidの入れ替え）"""
     members = rooms.get(room_id)
     if members is None or ws not in members:
         return False
     was_host = members[0] is ws
+    pid = peer_id(ws)
     members.remove(ws)
     if not members:
         rooms.pop(room_id, None)
+        roomMeta[kind_of(rooms)].pop(room_id, None)
         return True
 
-    pid = peer_id(ws)
-    messages = [{"type": "leave", "id": pid}]
+    messages = [{"type": "leave", "id": pid, "reason": reason, "count": len(members)}]
     if was_host:
         # ホストが抜けたら、次に古い参加者へ交代してイベントを通知
-        messages.append({"type": "host", "id": peer_id(members[0]), "previous": pid})
+        messages.append({"type": "host", "id": peer_id(members[0]), "previous": pid, "count": len(members)})
     for peer in list(members):
         for message in messages:
-            try:
-                await peer.send_text(json.dumps(message))
-            except Exception:
-                pass  # 既に切断されているpeerは無視
+            await send_json(peer, message)
     return True
 
 
-async def evict_cid(cid: str, reason: str):
+async def evict_cid(cid: str, new_kind: str, new_room: str):
     """cid を持つ接続を、全ルーム（p2p / mesh 両方）から外して閉じる。
     1つの cid は常に最大1つのルームにしか所属できないようにするため。"""
-    for table in ROOM_TABLES.values():
+    for kind, table in ROOM_TABLES.items():
         for room_id, members in list(table.items()):
             for old in list(members):
                 if client_ids.get(old) != cid:
                     continue
-                await remove_member(table, room_id, old)  # leave / host 交代を他の人へ通知
-                client_ids.pop(old, None)
+                reason = "replaced" if (kind, room_id) == (new_kind, new_room) else "moved"
+                await remove_member(table, room_id, old, reason)  # leave / host 交代を他の人へ通知
+                await send_json(old, {"type": "left", "reason": reason, "room": room_id})
+                forget(old)
                 try:
-                    await old.send_text(json.dumps({"type": "left", "reason": reason, "room": room_id}))
                     await old.close()
                 except Exception:
                     pass
 
 
-async def reject(ws: WebSocket, message: str):
+async def reject(ws: WebSocket, message: str, code: str):
+    await send_json(ws, {"type": "error", "message": message, "code": code})
     try:
-        await ws.send_text(json.dumps({"type": "error", "message": message}))
         await ws.close()
     except Exception:
         pass
@@ -132,74 +168,127 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
 
     cid = (ws.query_params.get("cid") or "")[:64]
     mode = ws.query_params.get("mode") or ""  # "open"=新規作成のみ / "join"=既存ルームへの参加のみ / 未指定=どちらも可
+    password = ws.query_params.get("pw") or ""  # 作成時は設定するパスワード、参加時は入力するパスワード
 
-    # 自分以外がいるか（作成・参加の可否判定。入り直しや移動で自分が抜ける前に判定する）
+    # 作成・参加の可否判定。入り直しや移動で自分が抜ける前に判定する（失敗しても今のルームには影響しない）
     others = [m for m in rooms.get(room_id, []) if not (cid and client_ids.get(m) == cid)]
+    meta = roomMeta[kind].get(room_id)
     if mode == "open" and others:
-        await reject(ws, "Room already exists")
+        await reject(ws, "Room already exists", "exists")
         return
     if mode == "join" and not others:
-        await reject(ws, "Room not found")
+        await reject(ws, "Room not found", "not_found")
+        return
+    if others and meta and meta["pw"] and not secrets.compare_digest(hash_pw(password) or "", meta["pw"]):
+        await reject(ws, "Wrong password", "bad_password")
         return
 
     # 1つの cid は1つのルームにしか入れない。別ルーム・同じルームの古い接続は外す。
     if cid:
-        await evict_cid(cid, "moved")
+        await evict_cid(cid, kind, room_id)
 
     # 満員チェック
     if limit is not None and len(rooms.get(room_id, [])) >= limit:
-        await reject(ws, "Room is full")
+        await reject(ws, "Room is full", "room_full")
         return
 
+    if room_id not in rooms:
+        roomMeta[kind][room_id] = {"pw": hash_pw(password)}  # 最初に入った人がパスワードを決める
     rooms.setdefault(room_id, []).append(ws)
     if cid:
         client_ids[ws] = cid
+    last_seen[ws] = time.time()
     my_id = peer_id(ws)
 
-    # 自分宛: 現在の参加者一覧（自分を含む）、自分のID、ホストのID、ルーム名
+    # 自分宛: 現在の参加者一覧（自分を含む）、自分のID、ホストのID、ルーム名、パスワードの有無
     ids = [peer_id(client) for client in rooms[room_id]]
-    host_id = peer_id(rooms[room_id][0])  # 最初に入った人がホスト
-    await ws.send_text(
-        json.dumps({"type": "join", "list": ids, "id": my_id, "host": host_id, "room": room_id})
+    await send_json(
+        ws,
+        {
+            "type": "join",
+            "list": ids,
+            "id": my_id,
+            "host": ids[0],  # 最初に入った人がホスト
+            "room": room_id,
+            "password": bool(roomMeta[kind][room_id]["pw"]),
+            "count": len(ids),
+        },
     )
 
     # 既存の参加者宛: 新規参加の通知
     for peer in list(rooms[room_id]):
         if peer is not ws:
-            try:
-                await peer.send_text(json.dumps({"type": "new_peer", "id": my_id}))
-            except Exception:
-                pass
+            await send_json(peer, {"type": "new_peer", "id": my_id, "count": len(ids)})
 
     left_by_request = False
     try:
         while True:
             data = await ws.receive_text()
-            # クライアントからの退室シグナル: {"type": "leave"}
+            last_seen[ws] = time.time()
             try:
                 parsed = json.loads(data)
             except ValueError:
                 parsed = None
-            if isinstance(parsed, dict) and parsed.get("type") == "leave":
+            kind_msg = parsed.get("type") if isinstance(parsed, dict) else None
+
+            if kind_msg == "leave":  # 退室シグナル
                 left_by_request = True
                 break
+            if kind_msg == "ping":  # 生存確認。t はそのまま返す（RTT計測用）
+                heartbeat_clients.add(ws)
+                await send_json(ws, {"type": "pong", "t": parsed.get("t"), "count": len(rooms.get(room_id, []))})
+                continue
+            if kind_msg == "members":  # いまの参加者一覧
+                current = [peer_id(client) for client in rooms.get(room_id, [])]
+                await send_json(
+                    ws,
+                    {"type": "members", "room": room_id, "list": current, "host": current[0] if current else None, "count": len(current)},
+                )
+                continue
+
             for peer in list(rooms.get(room_id, [])):
                 if peer is not ws:
                     try:
                         await peer.send_text(data)
                     except Exception:
                         pass
-    except WebSocketDisconnect:
+    except Exception:
+        # クライアント切断（WebSocketDisconnect）や、サーバー側で閉じた接続への receive など。どれも退室として扱う
         pass
     finally:
-        await remove_member(rooms, room_id, ws)
-        client_ids.pop(ws, None)
+        await remove_member(rooms, room_id, ws, "leave" if left_by_request else "disconnect")
+        forget(ws)
         if left_by_request:
+            await send_json(ws, {"type": "left", "reason": "leave", "room": room_id})
             try:
-                await ws.send_text(json.dumps({"type": "left", "reason": "leave", "room": room_id}))
                 await ws.close()
             except Exception:
                 pass
+
+
+async def sweeper():
+    """pingを送るクライアントが無通信になったら、切断扱いにして退室させる（他の人へ leave / host を通知）。"""
+    while True:
+        await asyncio.sleep(SWEEP_INTERVAL)
+        try:
+            now = time.time()
+            for table in ROOM_TABLES.values():
+                for room_id, members in list(table.items()):
+                    for ws in list(members):
+                        if ws in heartbeat_clients and now - last_seen.get(ws, now) > HEARTBEAT_TIMEOUT:
+                            await remove_member(table, room_id, ws, "timeout")
+                            forget(ws)
+                            try:
+                                await ws.close()
+                            except Exception:
+                                pass
+        except Exception:
+            pass
+
+
+@app.on_event("startup")
+async def start_sweeper():
+    app.state.sweeper_task = asyncio.create_task(sweeper())
 
 
 @app.websocket("/ws/p2p/{room_id}")
@@ -332,6 +421,7 @@ def api_rooms(request: Request):
                     "room_id": room_id,
                     "count": len(members),
                     "max": MAX_PEERS[kind],
+                    "password": bool((roomMeta[kind].get(room_id) or {}).get("pw")),
                     "peers": [peer_id(m) for m in members],
                 }
             )
@@ -347,6 +437,7 @@ async def api_close_room(request: Request, kind: str, room_id: str):
     if table is None:
         raise HTTPException(status_code=404, detail="Unknown room type")
     members = table.pop(room_id, None)
+    roomMeta[kind].pop(room_id, None)
     if members is None:
         raise HTTPException(status_code=404, detail="Room not found")
     for peer in list(members):
@@ -363,9 +454,10 @@ async def api_close_all(request: Request):
     """全部屋を閉じる。"""
     require_login(request)
     closed = 0
-    for table in ROOM_TABLES.values():
+    for kind, table in ROOM_TABLES.items():
         for room_id in list(table.keys()):
             members = table.pop(room_id, [])
+            roomMeta[kind].pop(room_id, None)
             closed += 1
             for peer in list(members):
                 try:
@@ -374,3 +466,27 @@ async def api_close_all(request: Request):
                 except Exception:
                     pass
     return {"closed": closed}
+
+
+# ---------------------------------------------------------------------------
+# 公開API（参加せずにルームの状況を確認する。ログイン不要）
+# ---------------------------------------------------------------------------
+@app.get("/api/room/{kind}/{room_id}")
+def api_room_info(kind: str, room_id: str):
+    table = ROOM_TABLES.get(kind)
+    if table is None:
+        raise HTTPException(status_code=404, detail="Unknown room type")
+    members = table.get(room_id, [])
+    limit = MAX_PEERS[kind]
+    return JSONResponse(
+        {
+            "kind": kind,
+            "room_id": room_id,
+            "exists": bool(members),
+            "count": len(members),
+            "max": limit,
+            "full": limit is not None and len(members) >= limit,
+            "password": bool((roomMeta[kind].get(room_id) or {}).get("pw")),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
