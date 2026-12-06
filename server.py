@@ -94,7 +94,7 @@ def verify_token(token: str):
     return cid
 
 
-# 接続 -> 参加者ID（cid）。1cid=1ルームの保証に使う。参加者IDとして使い、1cid=1ルームを保証する
+# 接続 -> 参加者ID（cid）。1つの cid は1つのルームにしか所属できない、という保証に使う
 client_ids: dict[WebSocket, str] = {}
 
 # 生存確認（クライアントが {"type":"ping"} を送ってくる場合のみ対象）
