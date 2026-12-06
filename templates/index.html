@@ -72,13 +72,14 @@
       <tr><td><code>/ws/p2p/{room_id}</code></td><td>1対1用。1部屋2人まで。3人目は <code>Room is full</code> で切断</td></tr>
       <tr><td><code>/ws/mesh/{room_id}</code></td><td>複数人用。人数制限なし。送信者以外の全員に転送</td></tr>
       <tr><td><code>/home</code></td><td>管理ページ（パスワード必須）</td></tr>
+      <tr><td><code>/api/cid</code></td><td>参加者ID（<code>cid</code>）と接続用 <code>token</code> を発行（JSON。GET / POST）</td></tr>
       <tr><td><code>/api/room/{mesh|p2p}/{room_id}</code></td><td>参加せずに存在・人数・パスワードの有無を確認（JSON）</td></tr>
       <tr><td><code>/health</code></td><td>死活監視用 JSON</td></tr>
     </table>
 
     <h2>接続先URL</h2>
     <pre id="urls">読み込み中...</pre>
-    <p>ルームIDは自由な文字列です。同じIDで接続した人同士が同じ部屋に入ります。URLに <code>?cid=自分の固有ID</code> を付けると参加者IDとして使われ、1つの <code>cid</code> は同時に1つのルームにしか入れません。<code>&amp;mode=open</code>（新規作成のみ）/ <code>&amp;mode=join</code>（参加のみ）も指定できます。退室は <code>{"type":"leave"}</code>、生存確認は <code>{"type":"ping","t":時刻}</code>、参加者一覧は <code>{"type":"members"}</code> を送ります。パスワードは作成時の <code>&amp;pw=</code> で設定し、参加時にも同じ <code>pw</code> が必要です。</p>
+    <p>ルームIDは自由な文字列です。同じIDで接続した人同士が同じ部屋に入ります。参加者ID（<code>cid</code>）はサーバーが発行します。先に <code>POST /api/cid</code> で <code>cid</code> と <code>token</code> を取得し、URLに <code>?token=…</code> を付けて接続してください。1つの <code>cid</code> は同時に1つのルームにしか入れません。<code>&amp;mode=open</code>（新規作成のみ）/ <code>&amp;mode=join</code>（参加のみ）も指定できます。退室は <code>{"type":"leave"}</code>、生存確認は <code>{"type":"ping","t":時刻}</code>、参加者一覧は <code>{"type":"members"}</code> を送ります。パスワードは作成時の <code>&amp;pw=</code> で設定し、参加時にも同じ <code>pw</code> が必要です。</p>
 
     <h2>サーバーからのメッセージ</h2>
     <table>

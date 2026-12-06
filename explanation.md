@@ -21,17 +21,32 @@ Render の無料プランはしばらく使わないとスリープします。�
 | P2P | `wss://YOUR_HOST/ws/p2p/{room_id}` | 最大2人 |
 | Mesh | `wss://YOUR_HOST/ws/mesh/{room_id}` | 無制限 |
 
-### cid（参加者ID）とルームの管理
+### cid（参加者ID）の取得
 
-接続URLに `?cid=クライアント固有の文字列` を付けます。`cid` はページを開いたときに1回だけ作ってください。
+`cid` は **サーバーが発行します**（クライアントが自分で決めることはできません）。接続の前に `POST /api/cid`（`GET` でも可）で取得してください。
 
 ```javascript
-const cid = Math.random().toString(36).slice(2, 10);
-const ws = new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}&mode=open`);
+const res = await fetch("https://YOUR_HOST/api/cid", { method: "POST" });
+const { cid, token } = await res.json();
+// cid:   "aB3dE5fG7hJk"  … 参加者ID。他の参加者にも見える（メッセージの id になる）
+// token: "aB3dE5fG7hJk.1a2b3c4d5e6f7a8b"  … 本人確認用。他人に見せない
 ```
 
-- `cid` を付けた接続は、メッセージの `id`（`join` / `new_peer` / `leave` / `host`）がすべてその `cid` になります。付けなかった場合はサーバーが決めた番号になります。
-- **1つの `cid` は、P2P・Mesh を通じて同時に1つのルームにしか所属できません。** 別のルームや同じルームに入り直すと、古い接続はサーバーが外して閉じます（本人には `left`、他の人には `leave` が届きます）。
+- `cid` は 72bit のランダム値で、重複しません。
+- `token` は `cid` にサーバーの署名を付けたものです。接続時に `?token=` として渡すと、サーバーが署名を確認して `cid` を取り出します。偽の `token` や、他人の `cid` を名乗る接続は `Invalid token`（`code: "invalid_token"`）で拒否されます。
+- `token` を保存しておけば、ページを再読み込みしたり、切断から再接続したりしても同じ `cid` で入り直せます（タブごとなら `sessionStorage` が便利です）。
+- `token` なしで接続すると、接続ごとに新しい `cid` が割り当てられます。ただし再接続で同じ `cid` には戻れません。
+- サーバーを再起動すると、発行済みの `token` は無効になります（`invalid_token`）。その場合は `/api/cid` で取り直してください。環境変数 `CID_SECRET` に固定の文字列を設定すると、再起動後も有効なままになります。
+- `token` は接続URLに付くため、サーバーのアクセスログに残る可能性があります。
+
+```javascript
+const ws = new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?token=${token}&mode=open`);
+```
+
+### ルームの管理
+
+- メッセージの `id`（`join` / `new_peer` / `leave` / `host`）はすべて `cid` です。
+- **1つの `cid` は、P2P・Mesh を通じて同時に1つのルームにしか所属できません。** 別のルームや同じルームに入り直すと、古い接続はサーバーが外して閉じます（本人には `left` が、他の人には `leave` が届きます）。
 - 外れたのがホストなら、次に古い参加者がホストになり、`host` が届きます。
 
 `mode` で作成と参加を区別できます。
@@ -60,9 +75,9 @@ ws.send(JSON.stringify({ type: "leave" }));
 
 ```javascript
 // 作成（パスワード付き）
-new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}&mode=open&pw=himitsu`);
+new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?token=${token}&mode=open&pw=himitsu`);
 // 参加
-new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?cid=${cid}&mode=join&pw=himitsu`);
+new WebSocket(`wss://YOUR_HOST/ws/mesh/my-room?token=${token}&mode=join&pw=himitsu`);
 ```
 
 パスワードはサーバー側ではハッシュで保持しますが、URL に付くため、サーバーのアクセスログに残る可能性があります。重要な用途には使わないでください。
@@ -90,7 +105,7 @@ const info = await (await fetch("https://YOUR_HOST/api/room/mesh/my-room")).json
 
 - `ping` を送るクライアントが **45秒** 無通信になると、サーバーが切断扱いにして退室させます。他の人には `leave`（`reason: "timeout"`）と、必要なら `host` が届きます。
 - 10〜15秒おきに `ping` を送ってください。
-- `pong` が30秒返ってこなければ、接続が死んでいるので再接続します。同じ `cid` で入り直すと、古い接続はサーバーが片付けます（他の人には `leave`（`reason: "replaced"`）と `new_peer` が届きます）。
+- `pong` が30秒返ってこなければ、接続が死んでいるので再接続します。同じ `token`（`cid`）で入り直すと、古い接続はサーバーが片付けます（他の人には `leave`（`reason: "replaced"`）と `new_peer` が届きます）。
 - `pong` の `count` が手元の参加者数と違うときは、`members` で一覧を取り直してください。
 
 ### 参加者一覧

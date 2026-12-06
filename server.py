@@ -13,10 +13,9 @@ Signaling Server (Render)
 - /home でルーム一覧（種別・人数・ID）の自動更新、検索、ルームの強制クローズを追加
 - / を使い方説明ページに変更（旧ヘルスチェックは /health へ移動）
 - p2p と mesh の重複コードを1つの処理にまとめ、切断時の後始末を try/finally に変更
-- ?cid= で参加者を識別。1つの cid は全ルーム（p2p/mesh）を通じて1つのルームにしか所属できない（別ルームや同じルームに入り直すと古い接続は外れ、他の人へ leave / host 交代が通知される）
+- cid（参加者ID）はサーバーが発行する（POST /api/cid → cid と token）。接続時は ?token= を付け、署名で本人確認する。token なしの接続には接続ごとに新しい cid を割り当てる。1つの cid は全ルーム（p2p/mesh）を通じて1つのルームにしか所属できない（別ルームや同じルームに入り直すと古い接続は外れ、他の人へ leave / host 交代が通知される）
 - ?mode=open（新規作成のみ。既存ならエラー）/ ?mode=join（既存ルームへの参加のみ。なければエラー）を追加
 - クライアントから {"type":"leave"} を送ると退室できる（サーバーは type=left を返して切断）
-- 参加者IDは cid を使う（cid を付けた接続は、join / new_peer / leave / host の id がすべて cid になる）
 - 参加者の状況をイベントで通知: leave に reason（leave/disconnect/timeout/moved/replaced）と count、new_peer に count、エラーに code を追加
 - 生存確認: クライアントの {"type":"ping"} に pong を返す。ping を送るクライアントが45秒無通信なら切断扱いで退室させ、他の人へ leave / host を通知
 - {"type":"members"} で参加者一覧を取得
@@ -26,6 +25,7 @@ Signaling Server (Render)
 """
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -64,7 +64,37 @@ p2pRooms: dict[str, list[WebSocket]] = {}
 ROOM_TABLES = {"mesh": meshRooms, "p2p": p2pRooms}
 MAX_PEERS = {"mesh": None, "p2p": 2}  # None は無制限
 
-# 接続 -> クライアント識別子（?cid=...）。参加者IDとして使い、1cid=1ルームを保証する
+# cid（参加者ID）はサーバーが発行する。偽造・なりすましを防ぐため、署名つきトークンで本人確認する。
+# CID_SECRET を環境変数で固定すると、サーバーを再起動しても発行済みトークンが有効なまま。
+# 未設定なら起動ごとにランダムな鍵を使う（再起動後は古いトークンが無効になり、クライアントが再取得する）。
+CID_SECRET = os.environ.get("CID_SECRET") or secrets.token_hex(32)
+
+
+def new_cid() -> str:
+    return secrets.token_urlsafe(9)[:12]  # 72bit のランダム値。衝突は実用上起きない
+
+
+def sign_cid(cid: str) -> str:
+    return hmac.new(CID_SECRET.encode(), cid.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def issue_identity() -> dict:
+    """新しい cid と、その本人確認用トークン（cid.署名）を発行する。"""
+    cid = new_cid()
+    return {"cid": cid, "token": f"{cid}.{sign_cid(cid)}"}
+
+
+def verify_token(token: str):
+    """トークンが本物なら cid を返す。偽物・改ざん・鍵が違う（再起動後）なら None。"""
+    cid, dot, signature = token.partition(".")
+    if not dot or not cid or len(cid) > 64:
+        return None
+    if not hmac.compare_digest(signature, sign_cid(cid)):
+        return None
+    return cid
+
+
+# 接続 -> 参加者ID（cid）。1cid=1ルームの保証に使う。参加者IDとして使い、1cid=1ルームを保証する
 client_ids: dict[WebSocket, str] = {}
 
 # 生存確認（クライアントが {"type":"ping"} を送ってくる場合のみ対象）
@@ -166,7 +196,15 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
     limit = MAX_PEERS[kind]
     await ws.accept()
 
-    cid = (ws.query_params.get("cid") or "")[:64]
+    # cid はサーバーが決める。?token= があれば本人確認して cid を取り出し、なければ接続ごとに新しい cid を割り当てる
+    token = ws.query_params.get("token") or ""
+    if token:
+        cid = verify_token(token)
+        if cid is None:
+            await reject(ws, "Invalid token", "invalid_token")
+            return
+    else:
+        cid = new_cid()
     mode = ws.query_params.get("mode") or ""  # "open"=新規作成のみ / "join"=既存ルームへの参加のみ / 未指定=どちらも可
     password = ws.query_params.get("pw") or ""  # 作成時は設定するパスワード、参加時は入力するパスワード
 
@@ -349,6 +387,12 @@ def login_page(request: Request, error: str = "", status_code: int = 200):
 def index(request: Request):
     """使い方説明ページ。"""
     return templates.TemplateResponse(request=request, name="index.html", context={})
+
+
+@app.api_route("/api/cid", methods=["GET", "POST"])
+def api_cid():
+    """cid（参加者ID）と、接続用トークンをサーバーが発行する。接続時に ?token= で渡す。"""
+    return JSONResponse(issue_identity(), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")
