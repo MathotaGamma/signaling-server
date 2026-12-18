@@ -84,14 +84,22 @@ def issue_identity() -> dict:
     return {"cid": cid, "token": f"{cid}.{sign_cid(cid)}"}
 
 
-def verify_token(token: str):
-    """トークンが本物なら cid を返す。偽物・改ざん・鍵が違う（再起動後）なら None。"""
+def check_token(token: str):
+    """トークンを検証して (cid, 理由) を返す。有効なら理由は "ok"。
+    理由: missing（空）/ malformed（形式が違う）/ bad_signature（署名が違う。偽物、またはサーバー再起動後）"""
+    if not token:
+        return None, "missing"
     cid, dot, signature = token.partition(".")
     if not dot or not cid or len(cid) > 64:
-        return None
-    if not hmac.compare_digest(signature, sign_cid(cid)):
-        return None
-    return cid
+        return None, "malformed"
+    if not hmac.compare_digest(signature.encode(), sign_cid(cid).encode()):
+        return None, "bad_signature"
+    return cid, "ok"
+
+
+def verify_token(token: str):
+    """トークンが本物なら cid を返す。偽物・改ざん・鍵が違う（再起動後）なら None。"""
+    return check_token(token)[0]
 
 
 # 接続 -> 参加者ID（cid）。1つの cid は1つのルームにしか所属できない、という保証に使う
@@ -393,6 +401,17 @@ def index(request: Request):
 def api_cid():
     """cid（参加者ID）と、接続用トークンをサーバーが発行する。接続時に ?token= で渡す。"""
     return JSONResponse(issue_identity(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/token/verify")
+def api_token_verify(token: str = ""):
+    """token が有効か確認する。{valid, invalid, reason, cid}"""
+    cid, reason = check_token(token)
+    valid = cid is not None
+    return JSONResponse(
+        {"valid": valid, "invalid": not valid, "reason": reason, "cid": cid or ""},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/health")
