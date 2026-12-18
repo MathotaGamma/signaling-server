@@ -540,8 +540,9 @@ def api_room_info(kind: str, room_id: str):
 # ---------------------------------------------------------------------------
 
 @app.get("/api/token/verify")
-def api_verify_token(token: str | None = Query(default=None)):
+def api_verify_token(request: Request):
     """token が有効か確認し、無効な場合は理由（reason）も返す。"""
+    token = request.query_params.get("token")
     invalid, cid, reason = inspect_token(token)
     if invalid:
         return JSONResponse(
