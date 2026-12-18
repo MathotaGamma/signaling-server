@@ -534,3 +534,32 @@ def api_room_info(kind: str, room_id: str):
         },
         headers={"Cache-Control": "no-store"},
     )
+
+# ---------------------------------------------------------------------------
+# TOKENが使えるか確認。理由付き
+# ---------------------------------------------------------------------------
+
+@app.get("/api/token/verify")
+def api_verify_token(token: str | None = Query(default=None)):
+    """token が有効か確認し、無効な場合は理由（reason）も返す。"""
+    invalid, cid, reason = inspect_token(token)
+    if invalid:
+        return JSONResponse(
+            {
+                "valid": False,
+                "invalid": True,
+                "reason": reason,  # missing_token / malformed_token / invalid_signature
+                "cid": None,
+            },
+            status_code=400,
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        {
+            "valid": True,
+            "invalid": False,
+            "reason": None,
+            "cid": cid,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
