@@ -18,6 +18,7 @@ WebRTC のシグナリングを中継する FastAPI 製 WebSocket サーバー�
 - `/` : 使い方の説明ページ
 - `/health` : 死活監視用 JSON
 - `/home` : 管理ページ（パスワード必須。ルーム一覧、検索、強制クローズ）
+- `/api/token/verify` : `{ valid: boolean, invalid: boolean, reason: str, cid: str }` の形式でcidを確認する。(GET)
 
 ## ファイル構成
 
