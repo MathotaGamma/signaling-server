@@ -412,7 +412,7 @@ def index(request: Request):
 
 @app.api_route("/api/cid", methods=["GET", "POST"])
 def api_cid():
-    """cid（参加者ID）と、接続用トークンをサーバーが発行する。接続時に ?token= で渡す。"""
+    """cid（参加者ID）と、接続用トークンをサーバーが発行する。接続後の最初のメッセージ（auth）で渡す。"""
     return JSONResponse(issue_identity(), headers={"Cache-Control": "no-store"})
 
 
