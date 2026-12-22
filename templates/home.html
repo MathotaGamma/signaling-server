@@ -146,7 +146,6 @@
       <div class="stat">ルーム数<b id="stat-rooms">-</b></div>
       <div class="stat">接続数<b id="stat-peers">-</b></div>
       <div class="stat">Mesh<b id="stat-mesh">-</b></div>
-      <div class="stat">P2P<b id="stat-p2p">-</b></div>
     </div>
 
     <div class="label">アクティブルーム</div>
@@ -155,7 +154,6 @@
       <select id="filter">
         <option value="all">すべて</option>
         <option value="mesh">Meshのみ</option>
-        <option value="p2p">P2Pのみ</option>
       </select>
       <button id="refresh" type="button">更新</button>
       <button id="close-all" type="button" class="danger">全ルームを閉じる</button>
@@ -243,7 +241,6 @@
         document.getElementById("stat-rooms").textContent = rooms.length;
         document.getElementById("stat-peers").textContent = rooms.reduce((s, r) => s + r.count, 0);
         document.getElementById("stat-mesh").textContent = count("mesh");
-        document.getElementById("stat-p2p").textContent = count("p2p");
       }
 
       async function load() {
