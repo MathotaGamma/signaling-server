@@ -13,7 +13,7 @@
 
 1. サーバーを起こす(`GET /health`。休止中は1分ほどかかる)
 2. `POST /api/cid` で `cid`(自分のID)と `token`(本人確認)をもらう
-3. WebSocketで接続する(`wss://.../ws/mesh/ルーム名?token=...`)。接続したら、最初に `auth` メッセージを送る(パスワードを入れる)
+3. WebSocketで接続する(`wss://.../ws/mesh/ルーム名?token=...`)
 4. 届いたイベント(入室・退室など)に応じて画面を更新する
 5. データを送る(`ws.send(JSON.stringify({...}))`)。他の人から届いたデータは `onmessage` に届く
 6. 10秒ごとに `ping` を送る
@@ -56,7 +56,7 @@ const result = await res.json();
 
 | 値 | 意味 |
 | --- | --- |
-| `missing_token` | `token` が空(ヘッダーがない) |
+| `missing_token` | `token` が空 |
 | `malformed_token` | 形式が違う |
 | `invalid_signature` | 署名が違う(偽物、またはサーバー再起動後) |
 
@@ -65,30 +65,16 @@ const result = await res.json();
 ### 1-4. WebSocketで接続する
 
 ```javascript
-const query = new URLSearchParams({ token, mode: "open", max: 4 });
+const query = new URLSearchParams({ token, mode: "open", pw: "1111", max: 4 });
 const ws = new WebSocket(`wss://signaling-server-dman.onrender.com/ws/mesh/1234?${query}`);
-
-// 接続したら、最初に auth メッセージを送る(パスワードは URL に付けない)
-ws.onopen = () => {
-  ws.send(JSON.stringify({ type: "auth", pw: "1111" }));
-};
 ```
-
-URLに付けるもの:
 
 | パラメータ | 内容 |
 | --- | --- |
-| `token` | 必須。`/api/cid` でもらったもの。偽物は `invalid_token` で断られる |
+| `token` | 必須。`/api/cid` でもらったもの |
 | `mode` | `open`=新規作成のみ(同名ルームがあるとエラー)、`join`=参加のみ(なければエラー)、省略=どちらでも可 |
-| `max` | 人数の上限。ルームを作る人が決める(例: `4`)。省略すると無制限。上限に達すると `room_full` で断られる |
-
-最初のメッセージ `auth` に入れるもの(10秒以内に送る。パスワードがなくても `{ "type": "auth" }` は送る。送らないと `auth_required` で切られる):
-
-| 項目 | 内容 |
-| --- | --- |
 | `pw` | 作成時は設定するパスワード、参加時は入力するパスワード。省略可 |
-
-パスワードをURLに付けないのは、URLがアクセスログなどに残るためです。
+| `max` | 人数の上限。ルームを作る人が決める(例: `4`)。省略すると無制限。上限に達すると `room_full` で断られる |
 
 - ルームは `/ws/mesh/ルーム名` です。同じルーム名で接続した人が、同じルームに入ります。
 - 最初に入った人がホストです。
@@ -201,10 +187,9 @@ async function connect(room, mode = "", password = "", max = 0) {
   cid = identity.cid;
 
   const query = new URLSearchParams({ token: identity.token, mode });
+  if (password) query.set("pw", password);
   if (max) query.set("max", max);
   ws = new WebSocket(`wss://${SERVER}/ws/mesh/${encodeURIComponent(room)}?${query}`);
-  // 接続したら、最初に auth を送る（パスワードは URL に付けない）
-  ws.onopen = () => ws.send(JSON.stringify({ type: "auth", pw: password }));
 
   ws.onmessage = (event) => receive(JSON.parse(event.data));
   ws.onclose = () => console.log("切断されました");
@@ -270,7 +255,7 @@ setInterval(() => send({ type: "ping", t: Date.now() }), 10000);
 
 1. サーバーを起こす(`GET /health`。休止中は1分ほどかかる)
 2. `POST /api/cid` で `cid`(自分のID)と `token`(本人確認)をもらう
-3. WebSocketで接続する(`wss://.../ws/mesh/ルーム名?token=...`)。接続したら、最初に `auth` メッセージを送る(パスワードを入れる)。つなぐための相談と、入退室のイベントの受け取りに使う
+3. WebSocketで接続する(`wss://.../ws/mesh/ルーム名?token=...`)。つなぐための相談と、入退室のイベントの受け取りに使う
 4. `join` を受け取って、入室できたことを確認する
 5. 新しい人が入ると、先にいた人全員に `new_peer` が届く
 6. 先にいた側: WebRTC接続を作り、`offer` をWebSocketで相手に送る
@@ -317,7 +302,7 @@ const result = await res.json();
 
 | 値 | 意味 |
 | --- | --- |
-| `missing_token` | `token` が空(ヘッダーがない) |
+| `missing_token` | `token` が空 |
 | `malformed_token` | 形式が違う |
 | `invalid_signature` | 署名が違う(偽物、またはサーバー再起動後) |
 
@@ -326,30 +311,16 @@ const result = await res.json();
 ### 2-4. WebSocketで接続する
 
 ```javascript
-const query = new URLSearchParams({ token, mode: "open", max: 4 });
+const query = new URLSearchParams({ token, mode: "open", pw: "1111", max: 4 });
 const ws = new WebSocket(`wss://signaling-server-dman.onrender.com/ws/mesh/1234?${query}`);
-
-// 接続したら、最初に auth メッセージを送る(パスワードは URL に付けない)
-ws.onopen = () => {
-  ws.send(JSON.stringify({ type: "auth", pw: "1111" }));
-};
 ```
-
-URLに付けるもの:
 
 | パラメータ | 内容 |
 | --- | --- |
-| `token` | 必須。`/api/cid` でもらったもの。偽物は `invalid_token` で断られる |
+| `token` | 必須。`/api/cid` でもらったもの |
 | `mode` | `open`=新規作成のみ(同名ルームがあるとエラー)、`join`=参加のみ(なければエラー)、省略=どちらでも可 |
-| `max` | 人数の上限。ルームを作る人が決める(例: `4`)。省略すると無制限。上限に達すると `room_full` で断られる |
-
-最初のメッセージ `auth` に入れるもの(10秒以内に送る。パスワードがなくても `{ "type": "auth" }` は送る。送らないと `auth_required` で切られる):
-
-| 項目 | 内容 |
-| --- | --- |
 | `pw` | 作成時は設定するパスワード、参加時は入力するパスワード。省略可 |
-
-パスワードをURLに付けないのは、URLがアクセスログなどに残るためです。
+| `max` | 人数の上限。ルームを作る人が決める(例: `4`)。省略すると無制限。上限に達すると `room_full` で断られる |
 
 - ルームは `/ws/mesh/ルーム名` です。同じルーム名で接続した人が、同じルームに入ります。
 - 最初に入った人がホストです。
@@ -566,10 +537,9 @@ async function connect(room, mode = "", password = "", max = 0) {
   cid = identity.cid;
 
   const query = new URLSearchParams({ token: identity.token, mode });
+  if (password) query.set("pw", password);
   if (max) query.set("max", max);
   ws = new WebSocket(`wss://${SERVER}/ws/mesh/${encodeURIComponent(room)}?${query}`);
-  // 接続したら、最初に auth を送る（パスワードは URL に付けない）
-  ws.onopen = () => ws.send(JSON.stringify({ type: "auth", pw: password }));
 
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
@@ -723,12 +693,11 @@ function sendToOne(peerId, text) {
 | `not_found` | `mode: "join"` なのに、ルームがない | ルーム名を確認する |
 | `bad_password` | パスワードが違う | 入力し直す |
 | `room_full` | 人数の上限(`max`)に達している | 別のルームにする |
-| `auth_required` | 接続後、10秒以内に最初のメッセージ `auth` を送っていない | `onopen` で `auth` を送る |
-| `invalid_token` | URLの `token` が無効(サーバー再起動後など) | `/api/cid` で取り直して、もう一度接続する(事前に `/api/token/verify` で確認できる) |
+| `invalid_token` | tokenが無効(サーバー再起動後など) | `/api/cid` で取り直して、もう一度接続する(事前に `/api/token/verify` で確認できる) |
 
 ## 4. 注意
 
 - 10秒ごとに `ping` を送ってください。`ping` を送るようになったあと45秒間何も送らないと、サーバーが切断扱いにして退室させます。
 - スマホのスリープ復帰時にも、すぐ `ping` を送ると早く気づけます。
-- `token` は接続URL(`?token=`)に付くため、サーバーのログに残る可能性があります。パスワード(`pw`)はURLではなく、接続後の最初のメッセージ(`auth`)で送ります。
+- `token` と、パスワード(`pw`)は接続URLに付くため、サーバーのログに残る可能性があります。
 - ルームの情報はサーバーのメモリ上にあります。サーバーが再起動すると、すべて消えます。
