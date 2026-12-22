@@ -12,7 +12,7 @@ Signaling Server (Render)
 - /home でルーム一覧（種別・人数・ID）の自動更新、検索、ルームの強制クローズを追加
 - / を使い方説明ページに変更（旧ヘルスチェックは /health へ移動）
 - /ws/p2p/ を廃止。ルームは /ws/mesh/ のみ。人数の上限は作成時に ?max= で指定できる（超えると room_full）
-- token とパスワードは URL に付けず、接続後の最初のメッセージ {"type":"auth","token":...,"pw":...} で渡す。/api/token/verify は Authorization: Bearer <token> ヘッダーで受け取る
+- token は URL の ?token= で渡す。パスワードは URL に付けず、接続後の最初のメッセージ {"type":"auth","pw":...} で渡す。/api/token/verify は ?token= （または Authorization: Bearer <token> ヘッダー）で受け取る
 - cid（参加者ID）はサーバーが発行する（POST /api/cid → cid と token）。署名で本人確認する。token なしの接続には接続ごとに新しい cid を割り当てる。1つの cid は全ルームを通じて1つのルームにしか所属できない（別ルームや同じルームに入り直すと古い接続は外れ、他の人へ leave / host 交代が通知される）
 - ?mode=open（新規作成のみ。既存ならエラー）/ ?mode=join（既存ルームへの参加のみ。なければエラー）を追加
 - クライアントから {"type":"leave"} を送ると退室できる（サーバーは type=left を返して切断）
@@ -211,8 +211,8 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
         number = 0
     requested_max = min(number, MAX_ROOM_SIZE) if number >= 1 else None  # 作成時に決める人数の上限（なければ無制限）
 
-    # token とパスワードは URL（アクセスログ・履歴に残る）に付けず、接続後の最初のメッセージで受け取る:
-    #   {"type": "auth", "token": "...", "pw": "..."}  token なしなら接続ごとに新しい cid を割り当てる
+    # token は URL の ?token= で受け取る。パスワードは URL（アクセスログ・履歴に残る）に付けず、接続後の最初のメッセージで受け取る:
+    #   {"type": "auth", "pw": "..."}  token なしなら接続ごとに新しい cid を割り当てる（auth に "token" を入れても受け付ける）
     try:
         auth = json.loads(await asyncio.wait_for(ws.receive_text(), timeout=AUTH_TIMEOUT))
     except Exception:
@@ -220,7 +220,7 @@ async def handle_signaling(ws: WebSocket, kind: str, room_id: str):
     if not isinstance(auth, dict) or auth.get("type") != "auth":
         await reject(ws, "Send an auth message first", "auth_required")
         return
-    token = auth.get("token") if isinstance(auth.get("token"), str) else ""
+    token = ws.query_params.get("token") or (auth.get("token") if isinstance(auth.get("token"), str) else "")
     password = auth.get("pw") if isinstance(auth.get("pw"), str) else ""  # 作成時は設定するパスワード、参加時は入力するパスワード
 
     # cid はサーバーが決める。token があれば本人確認して cid を取り出し、なければ接続ごとに新しい cid を割り当てる
@@ -412,7 +412,7 @@ def index(request: Request):
 
 @app.api_route("/api/cid", methods=["GET", "POST"])
 def api_cid():
-    """cid（参加者ID）と、接続用トークンをサーバーが発行する。接続後の最初のメッセージ（auth）で渡す。"""
+    """cid（参加者ID）と、接続用トークンをサーバーが発行する。接続時の ?token= で渡す。"""
     return JSONResponse(issue_identity(), headers={"Cache-Control": "no-store"})
 
 
@@ -563,8 +563,10 @@ def api_room_info(kind: str, room_id: str):
 @app.get("/api/token/verify")
 def api_verify_token(request: Request):
     """token が有効か確認し、無効な場合は理由（reason）も返す。"""
-    authorization = request.headers.get("authorization", "")
-    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else None  # Authorization: Bearer <token>
+    token = request.query_params.get("token")
+    if not token:  # ヘッダー Authorization: Bearer <token> でも受け付ける
+        authorization = request.headers.get("authorization", "")
+        token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else None
     invalid, cid, reason = inspect_token(token)
     if invalid:
         return JSONResponse(

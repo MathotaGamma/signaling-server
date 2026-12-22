@@ -78,7 +78,7 @@
 
     <h2>接続先URL</h2>
     <pre id="urls">読み込み中...</pre>
-    <p>ルームIDは自由な文字列です。同じIDで接続した人同士が同じ部屋に入ります。参加者ID（<code>cid</code>）はサーバーが発行します。先に <code>POST /api/cid</code> で <code>cid</code> と <code>token</code> を取得し、接続したら<strong>最初に</strong> <code>{"type":"auth","token":"…","pw":"パスワード"}</code> を送ってください（10秒以内。<code>token</code> とパスワードはURLに付けません）。URLには <code>?mode=open</code>（新規作成のみ）/ <code>?mode=join</code>（参加のみ）と、作成時の人数上限 <code>&amp;max=4</code> を指定できます。1つの <code>cid</code> は同時に1つのルームにしか入れません。</p>
+    <p>ルームIDは自由な文字列です。同じIDで接続した人同士が同じ部屋に入ります。参加者ID（<code>cid</code>）はサーバーが発行します。先に <code>POST /api/cid</code> で <code>cid</code> と <code>token</code> を取得し、URLに <code>?token=…</code> を付けて接続してください。接続したら<strong>最初に</strong> <code>{"type":"auth","pw":"パスワード"}</code> を送ります（10秒以内。パスワードはURLに付けません）。URLにはほかに <code>&amp;mode=open</code>（新規作成のみ）/ <code>?mode=join</code>（参加のみ）と、作成時の人数上限 <code>&amp;max=4</code> を指定できます。1つの <code>cid</code> は同時に1つのルームにしか入れません。</p>
     <p>退室は <code>{"type":"leave"}</code>、生存確認は <code>{"type":"ping","t":時刻}</code>、参加者一覧は <code>{"type":"members"}</code> を送ります。</p>
 
     <h2>サーバーからのメッセージ</h2>
@@ -96,8 +96,8 @@
     <p>上記以外のテキストは、送信者以外の全員へそのまま転送されます。宛先は <code>to</code> フィールドなどをクライアント側で決めて、自分宛て以外は無視してください。</p>
 
     <h2>最小の使用例</h2>
-    <pre>const ws = new WebSocket("wss://YOUR_HOST/ws/mesh/my-room?mode=open&amp;max=4");
-ws.onopen = () =&gt; ws.send(JSON.stringify({ type: "auth", token: "…", pw: "" })); // 最初に送る
+    <pre>const ws = new WebSocket("wss://YOUR_HOST/ws/mesh/my-room?token=…&amp;mode=open&amp;max=4");
+ws.onopen = () =&gt; ws.send(JSON.stringify({ type: "auth", pw: "" })); // 最初に送る
 let myId = null;
 
 ws.onmessage = (event) =&gt; {
